@@ -1,118 +1,402 @@
 # FarmTrust
 
-Agentic climate insurance intelligence & financial risk platform (B2B2C). All payments are **simulated**. Full plan: [docs/ROADMAP.md](docs/ROADMAP.md).
+**Agentic climate insurance intelligence & financial risk platform (B2B2C)**
 
-## How it works
+FarmTrust combines AI agents, satellite imagery, sensor networks, and a deterministic policy engine to investigate climate events and settle parametric crop-insurance claims transparently. All payments are **simulated** — no real money moves.
+
+---
+
+## Table of contents
+
+1. [What it does](#what-it-does)
+2. [How a claim flows](#how-a-claim-flows)
+3. [Role overview](#role-overview)
+4. [Feature walkthrough](#feature-walkthrough)
+   - [Landing & auth](#landing--auth)
+   - [Farmer portal](#farmer-portal)
+   - [Insurer operations](#insurer-operations)
+   - [Command Centre (3D risk map)](#command-centre-3d-risk-map)
+   - [Claims & payments](#claims--payments)
+   - [Basis Risk Monitor](#basis-risk-monitor)
+   - [Real-data replay (RWBCIS)](#real-data-replay-rwbcis)
+   - [Auditor console](#auditor-console)
+5. [Architecture](#architecture)
+6. [Stage completion status](#stage-completion-status)
+7. [Run locally](#run-locally)
+8. [Key engineering notes](#key-engineering-notes)
+
+---
+
+## What it does
+
+| Capability | Detail |
+|---|---|
+| Farmer registration | Farmers trace their own farm boundary on a live satellite map; area is auto-calculated from the polygon |
+| Policy management | Insurers issue parametric policies with per-farm rainfall trigger and full-payout thresholds |
+| Weather simulation | Six scenario presets (Normal Weather, Moderate Rainfall, Severe Flood, Localised Cloudburst, Faulty Rain Gauge, Broad District-Wide Rainfall) drive a moving storm engine and 18 simulated sensors |
+| Sensor fault detection | LightGBM classifier distinguishes `normal`, `spike`, `stuck`, `drift`, `dead`, and `genuine_localised_cell` conditions; each sensor gets a trust score |
+| Farm-level risk | Gaussian Process / Kriging spatial estimation produces a per-farm rainfall estimate with uncertainty bounds, weighted by sensor trust |
+| Four AI agents | Storm Intelligence → Sensor Investigation → Claims Resolution → Compliance & Audit, orchestrated via LangGraph with shared state and human approval checkpoints |
+| Deterministic claim engine | Graduated payout formula: `severity = clip((μ − T_start) / (T_full − T_start), 0, 1)` applied to sum insured; LLM only explains the result |
+| Basis Risk Monitor | Per-farm indicator layer showing where the rainfall index and actual farm conditions may diverge; never creates or changes a claim |
+| Real-data replay | Real IMD district rainfall (Maharashtra, Aug–Nov 2026) paid under RWBCIS excess-rainfall term-sheet rules; engine validated against the scheme's own published worked example |
+| Simulated payments | Approve → pay with idempotency key `farm_id + event_id + policy_id`; duplicate payments are blocked at the database level |
+
+---
+
+## How a claim flows
+
+```
+Storm event detected
+      │
+      ▼
+Storm Intelligence Agent  ──→  identifies affected farms, estimates exposure
+      │
+      ▼
+Sensor Investigation Agent ──→  classifies sensor readings, computes trust scores,
+                                 distinguishes faulty sensors from genuine local rain
+      │
+      ▼
+Claims Resolution Agent  ──→  retrieves policy, runs deterministic engine,
+                               proposes PAY / ADVANCE / HOLD / NONE
+      │
+      ▼
+Compliance & Audit Agent ──→  checks limits, duplicates, evidence completeness,
+                               pauses for human approval
+      │
+      ▼
+Insurer approves / holds / rejects  ──→  simulated payment dispatched
+      │
+      ▼
+Farmer sees status + settlement explanation
+```
 
 ![Claim pipeline](docs/img/claim_pipeline.png)
 
-The amount of every claim comes from a graduated formula on the estimated rainfall at the farm. The AI only explains the result, and a person approves, rejects or holds.
+The payout amount is always determined by the formula, never by the LLM:
 
 ![Payout curve](docs/img/payout_curve.png)
 
-A faulty or lying sensor is detected and down-weighted instead of being trusted blindly, and each farm gets its own rainfall estimate with an uncertainty range:
+---
 
-![Command Centre scenario map](docs/img/scenario_map.png)
+## Role overview
 
-![Liability by scenario](docs/img/liability_by_scenario.png)
+![Landing hero](docs/img/screenshots/01_landing_hero.png)
 
-_These charts are generated from the real claim engine and Command Centre evaluator with synthetic farms and simulated weather (`python backend/scripts/make_readme_charts.py`, needs `pip install matplotlib`). They are not screenshots of the running app._
+![Landing features](docs/img//screenshots/01_landing_features.png)
 
-## Structure
+| Role | Access | Key pages |
+|---|---|---|
+| **Farmer** | Own farms, policies, claims | Dashboard, My Farms, Farm Map, Claims, Bank, Profile |
+| **Insurer** | All farms, all policies, full operations | Dashboard, Farmer Registry, Policies, Operations Map, Command Centre, Claims, Basis Risk, Replay |
+| **Auditor** | Read-only across all insurer views | Audit Console → Claims, Command Centre, Basis Risk, Replay, Farmers, Policies |
+| **Admin** | Full platform access | All insurer routes + admin panel |
+
+---
+
+## Feature walkthrough
+
+### Landing & auth
+
+**Landing page** — hero with a background video, role cards (Farmers / Insurers & Banks / Auditors) and live stats (100+ simulated farms, 4 AI agents, 12 weather gauges, 100% audit trail).
+
+**Sign in** — Firebase Auth with server-side role verification. Demo accounts: `farmer@paratrust.dev`, `insurer@paratrust.dev`, `auditor@paratrust.dev`, `admin@paratrust.dev`.
+
+![Login](docs/img/screenshots/02_login.png)
+
+**Registration** — four-role selector (Farmer, Insurer, Auditor, Admin). Choosing Farmer automatically creates the `users`, `farmer_profiles`, and `farmers` Firestore documents at sign-up.
+
+![Register](docs/img/screenshots/03_register.png)
+
+---
+
+### Farmer portal
+
+![Farmer dashboard](docs/img/screenshots/15_farmer_dashboard.png)
+
+The farmer dashboard shows:
+- **Stats row** — active claims, total paid so far, active policies, registered farms and total hectares
+- **To-do banners** — context-aware nudges (add a farm, add a bank account, check verification status)
+- **Active claims** — each with a status tracker bar (Created → Under Investigation → Recommended → Awaiting Approval → Approved → Paid)
+- **Apply for a claim** — farmer selects a farm; the insurer then opens it in the Command Centre to assess
+- **My Policies** — policy number, trigger/full thresholds, coverage dates
+- **Payout account** — masked account number and verification status
+- **Quick links** — My Farms, Farm Map, Profile, Bank
+
+#### Farm registration — 3-step boundary trace
+
+Farmers locate their land on a live Esri satellite tile layer, then manually trace the boundary.
+
+**Step 1 — Find your land**: search by village/location or pan the map to the field plots.
+
+![Farm registration step 1](docs/img/screenshots/09_farm_reg_step1.png)
+
+**Step 2 — Trace boundary**: click corners to build the polygon; draggable white-ringed handles for fine adjustment; Undo point and Redraw available; area in hectares computed live from the polygon.
+
+![Farm registration step 2](docs/img/screenshots/09_farm_reg_step2.png)
+
+**Step 3 — Review & save**: summary of farm name, location, crop, boundary points, and total area. A snapshot of the traced map is uploaded to Cloudinary through the backend (the Cloudinary secret never reaches the browser). Self-crossing or implausibly sized polygons are rejected before this step.
+
+![Farm registration step 3](docs/img/screenshots/09_farm_reg_step3.png)
+
+#### My Farms
+
+Saved farms appear as cards with the Cloudinary satellite image, hectare count, crop, season, and an **Edit boundary** button that reloads the saved polygon for adjustment.
+
+![My Farms](docs/img/screenshots/10_my_farms.png)
+
+#### Farm Map
+
+The farmer's own registered boundary highlighted on a full-screen satellite map, centred on their farm. Layer and legend controls visible.
+
+![Farm Map](docs/img/screenshots/12_farm_map.png)
+
+#### My Claims
+
+Every claim on the farmer's policies with the exact amount and the reason it was calculated that way. If no policy trigger has been crossed the page shows the empty state.
+
+![Farmer claims](docs/img/screenshots/11_farmer_claims_empty.png)
+
+#### Bank account
+
+Farmers register their payout account (holder name, account number, bank name, IFSC). Only the last 4 digits are stored; the full number is never shown again after submission.
+
+![Bank account](docs/img/screenshots/13_bank_account.png)
+
+#### Profile
+
+Name, phone, address, district, and state. Saved to Firestore.
+
+![Farmer profile](docs/img/screenshots/14_farmer_profile.png)
+
+---
+
+### Insurer operations
+
+![Insurer dashboard](docs/img/screenshots/04_insurer_dashboard.png)
+
+Six operation cards: **Farmer Registry**, **Policy Management**, **Operations Map**, **Command Centre (3D)**, **Claims & Payments**, **Replay**.
+
+#### Farmer Registry
+
+Searchable table of every registered farmer — name, email, district, farm count, policy count. Click any row to open the farmer detail page with their farm image, boundary, and linked policy.
+
+![Farmer registry](docs/img/screenshots/05_farmer_registry.png)
+
+#### Policy Management
+
+Full policy list with stat cards (total, active, needing attention, active sum insured), tabs for Active / Expired / Cancelled, and a per-row search. Each row shows policy number, farmer, farm, coverage dates, rain trigger → full thresholds, sum insured, status, and Map / Edit actions.
+
+![Policy list](docs/img/screenshots/06_policy_list.png)
+
+---
+
+### Command Centre (3D risk map)
+
+The Command Centre is the core operational tool. It runs every farm through the full pipeline — simulated sensors → LightGBM fault detection → Gaussian Process spatial estimation → deterministic claim engine — on every control change, typically in under 100 ms.
+
+#### 2D view — Normal Weather
+
+Farm polygons rendered on the satellite image at their traced GPS coordinates. Sensor markers (cyan dots) distributed across the land. Summary panel on the right shows occupied land, affected farms, eligible claims, and total liability.
+
+![Command Centre 2D normal](docs/img/screenshots/08_command_2d_normal.png)
+
+#### 3D view — Severe Flood
+
+Extruded farm polygons coloured by risk (green → amber → orange → red). The height of each extrusion reflects estimated rainfall. All farms red under the Severe Flood preset.
+
+![Command Centre 3D severe](docs/img/screenshots/08_command_3d_severe.png)
+
+#### 3D view — Localised Cloudburst
+
+A localised storm placed over part of the land. Farms directly under the storm cell are red/orange; farms outside it remain green, demonstrating the spatial estimation correctly isolating the event.
+
+![Command Centre 3D localised](docs/img/screenshots/08_command_3d_localised.png)
+
+#### 3D view — Broad District-Wide Rainfall
+
+All farms at high risk (orange/amber) under a district-wide moderate event. Controls panel shows the district rain slider set to 36 mm/hr with no localised storm.
+
+![Command Centre 3D broad](docs/img/screenshots/08_command_3d_broad.png)
+
+#### 3D view — Moderate Rainfall
+
+Farms at moderate risk (yellow/amber), showing the graduated colour scale between low and severe.
+
+![Command Centre 3D moderate](docs/img/screenshots/08_command_3d_moderate.png)
+
+#### 3D view — Faulty Rain Gauge
+
+Two sensors (RG-03 spike, RG-09 dead) injected as faulty. The affected sensors turn red on the map; one farm near the faulty sensor shifts to orange while the rest remain at lower risk — the trust-weighted GP estimate correctly down-weights the faulty readings rather than trusting them blindly.
+
+![Command Centre 3D faulty](docs/img/screenshots/08_command_3d_faulty.png)
+
+#### Controls panel
+
+Right sidebar contains:
+- **Scenario presets** — Normal Weather, Moderate Rainfall, Severe Flood, Localised Cloudburst, Faulty Rain Gauge, Broad District-Wide Rainfall
+- **Rainfall sliders** — district-wide intensity (mm/hr), localised storm intensity and radius
+- **Place storm on map** — click to position the storm cell
+- **Sensors** — total sensor count slider, fault injection (spike / stuck / drift / dead) targeting specific gauges
+- **Storm timeline** — Play / Reset, life-cycle progress slider (build-up → peak → fade)
+
+---
+
+### Claims & payments
+
+![Claims top](docs/img/screenshots/07_claims_top.png)
+
+**Stat cards**: Awaiting approval (with ₹ exposure), Under investigation, Challenged by farmer, Approved unpaid (with ₹), Paid simulated (with ₹), Approved exposure total.
+
+**New claim calculation panel**: select policy, enter event ID, rainfall mm, uncertainty ±mm, sensor trust 0–1. Preview runs the engine without creating a record; Create submits it. Duplicate farm+event+policy combinations are blocked.
+
+**Claim cards**: each shows recommended amount, outcome (PAY / HOLD / NONE), rainfall vs trigger, sensor trust, and status badge. Expanding "Show reasons & history" reveals the per-step audit trail.
+
+![Claims cards](docs/img/screenshots/07_claims_cards.png)
+
+**Approval workflow**: AWAITING_APPROVAL → Approve / Hold / Reject (reason required). APPROVED → **Send simulated payment** button dispatches a transaction with a reference number and marks the claim PAID. The idempotency key `farm_id + event_id + policy_id` prevents duplicate payments.
+
+**Dispute workflow**: farmers can challenge a decision. The insurer sees the dispute reason in the claim card, types a response, and either upholds (queues a supplementary claim) or dismisses.
+
+**Payments reconcile** badge confirms all approved amounts equal the sum of PAID transactions.
+
+---
+
+### Basis Risk Monitor
+
+`/insurer/basis-risk` — where the rainfall index and what farmers actually experience may diverge.
+
+**Scatter plot** — payout % of sum insured (y-axis) vs reported crop loss % or modelled damage proxy (x-axis). Dots below the diagonal = possible under-compensation; above = possible over-compensation. Hollow dots have no loss report (model proxy only); solid dots are report-backed.
+
+**Farm table** — per-farm verdict badges: `aligned` (green), `under_risk` (amber), `over_risk` (purple), `mixed` (pink), `no_cover` (red), `uninsured` (grey). Sortable by priority, rain vs trigger, sum insured, or payout–loss gap.
+
+**Detail panel** — clicking any farm row opens the payout curve chart (shows exactly where the farm's estimated rainfall sits on the trigger → full → cap curve), individual flag cards, and a form to record a field observation.
+
+> All indicators are for human review only. A flag never creates, changes, or cancels a claim.
+
+---
+
+### Real-data replay (RWBCIS)
+
+`/insurer/replay` — real IMD district rainfall for Maharashtra (19 Aug – 14 Nov 2026) replayed under India's Restructured Weather Based Crop Insurance Scheme excess-rainfall rules.
+
+**Engine validation**: the tool first shows our engine's output against the scheme's own published worked example — every case must match before proceeding.
+
+**Term sheet**: three phases with Strike 1, Strike 2, Exit thresholds and ₹/mm/ha notionals displayed inline.
+
+**District table**: all evaluated districts with their peak 2-day rainfall (the scheme's index), payout, and flags for NEAR_MISS and HEAVY_WEEK_LOW_PAYOUT basis-risk events.
+
+**District detail panel**: SVG rainfall chart with rolling 2-day rainfall line, phase bands, and dashed Strike/Exit lines. Phase-by-phase calculation shown step by step. Basis risk callout shows near-misses, peak 7-day rainfall, and what the payout would have been under a 1-day or 3-day index window instead of 2-day.
+
+---
+
+### Auditor console
+
+`/auditor` — read-only access to the full insurer view.
+
+Six cards: Claims, Command Centre, Basis Risk, Replay, Farmers, Policies. The auditor can inspect every claim decision and its evidence, replay agent actions, verify calculations against stored inputs, and validate the full chain.
+
+---
+
+## Architecture
 
 ```
-backend/    FastAPI service (Firebase Auth + Firestore, Cloudinary for images)
-  app/api         HTTP routes (auth, farmers, policies, geo, sensors, simulation, risk, claims,
-                  command, agents, basis_risk, backtest, premium, my_claims)
-  app/core        config, Firebase auth, role dependencies
-  app/schemas     Pydantic schemas
-  app/services    firestore, cloudinary, geo, simulation, fault_detection (LightGBM),
-                  risk (GP/Kriging), era5_loader, command_centre, claims, basis_risk,
-                  sensor_forensics, disputes, payments, rwbcis_backtest, agents/
-frontend/   React + TypeScript + Vite + MapLibre GL
-  src/features    auth, farmer, insurer, auditor, admin, map, simulation, sensors, risk, landing
-docs/       roadmap and per-stage notes (docs/stages/)
+backend/    FastAPI · Firebase Auth + Firestore · Cloudinary
+  app/api         auth, farmers, policies, geo, sensors, simulation,
+                  risk, claims, claim_requests, command, agents,
+                  basis_risk, backtest, premium, my_claims
+  app/core        config, Firebase auth, role guards
+  app/services    firestore, cloudinary, geo, simulation,
+                  fault_detection (LightGBM), risk (GP/Kriging),
+                  era5_loader, command_centre, claims, basis_risk,
+                  sensor_forensics, disputes, payments,
+                  rwbcis_backtest, agents/
+
+frontend/   React 18 · TypeScript · Vite · MapLibre GL JS · Tailwind CSS
+  src/features    landing, auth, farmer, insurer, auditor, admin,
+                  map, simulation, sensors, risk
+  src/api         typed fetch wrappers for every backend route
+  src/i18n        English, Hindi (hi), Marathi (mr)
 ```
 
-## Run
+**Key technology choices**
 
-Credentials and first-time setup: see [SETUP.md](SETUP.md) and [GET_FIREBASE_KEY.md](GET_FIREBASE_KEY.md).
-`backend/.env` (gitignored) must hold the Firebase service-account values and `CLOUDINARY_URL`.
+| Concern | Choice | Reason |
+|---|---|---|
+| Map rendering | MapLibre GL JS | Open-source, supports 3D terrain, custom GeoJSON layers, raster tile overlay |
+| Spatial estimation | Gaussian Process / Kriging | Produces uncertainty bounds, not just point estimates |
+| Sensor classification | LightGBM | Fast, interpretable feature contributions for the forensics panel |
+| Agent orchestration | LangGraph | Explicit state machine; each node is a named agent with typed inputs/outputs |
+| Auth | Firebase Auth | Per-role custom claims; token validated server-side on every request |
+| Image storage | Cloudinary | Farm boundary snapshots uploaded via backend; secret never touches the browser |
+| Payments | Simulated only | Idempotency key enforced at DB level; no real payment rails |
 
-**Backend** (from `backend/`):
-```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload --reload-dir app --port 8000
-```
-`--reload-dir app` matters: without it, installing packages into the venv triggers reload storms.
+---
 
-**Frontend** (from `frontend/`):
-```bash
-npm install && npm run dev
-```
-
-| URL | Purpose |
-|-----|---------|
-| http://localhost:5173 | Landing page |
-| http://localhost:5173/login | Sign in |
-| http://localhost:5173/register | Farmer registration |
-| http://localhost:8000/docs | FastAPI interactive docs |
-
-Roles: farmer, insurer, auditor, admin. Demo insurer/auditor/admin accounts are provisioned on first login (see `DEMO_ROLES` in `frontend/src/api/auth.ts`).
-
-## Stages
+## Stage completion status
 
 | Stage | Name | Status |
-|-------|------|--------|
+|---|---|---|
 | 1 | Website foundation & user login | ✅ Complete |
 | 2 | Farmer & policy management | ✅ Complete |
 | 3 | Satellite map & geographic monitoring | ✅ Complete |
 | 4 | Weather & flood simulation | ✅ Complete |
 | 5 | Sensor fault detection & trust scoring (LightGBM) | ✅ Complete |
 | 6 | Farm-level risk assessment (GP/Kriging, ERA5) | ✅ Complete |
-| 7 | Four AI agents | 🟡 Built (`/insurer/agents`, `backend/app/services/agents`) |
-| 8 | Claim calculation (deterministic engine, approvals) | ✅ Backend complete |
-| 9 | Insurer claims review & simulated payments | 🟡 Core flow built (`/insurer/claims`) |
+| 7 | Four AI agents (LangGraph) | 🟡 Built — `/insurer/agents`, `backend/app/services/agents` |
+| 8 | Claim calculation — deterministic engine + approvals | ✅ Backend complete |
+| 9 | Insurer claims review & simulated payments | 🟡 Core flow built — `/insurer/claims` |
 | 10–12 | Farmer tracking, audit, integration & demo | 🟡 Farmer claim views and disputes built; audit and demo polish pending |
-| 13 | Farm-level 3D monitoring & rainfall simulation | 🟡 First version built (`/insurer/command`) — [spec & status](docs/stages/13-farm-level-3d-monitoring.md) |
-| 14 | Basis risk monitor & sensor forensics | 🟡 Built (`/insurer/basis-risk`, Command Centre sensor panel) — [notes](docs/stages/14-basis-risk-and-sensor-forensics.md) |
+| 13 | Farm-level 3D monitoring & rainfall simulation | 🟡 First version built — `/insurer/command` |
+| 14 | Basis risk monitor & sensor forensics | 🟡 Built — `/insurer/basis-risk`, Command Centre sensor panel |
 
-Stage notes: [docs/stages/](docs/stages/)
+---
 
-## Recent additions
-- **Basis Risk Monitor** (`/insurer/basis-risk`): per-farm indicators of possible under- or over-compensation. Indicators only, never proof; they never create or change a claim.
-- **Sensor Forensics Workbench**: click any sensor in the Command Centre for its history, neighbour comparison, rule-based anomaly markers and LightGBM feature contributions.
-- **Backtesting** (`/insurer/backtest`), **premium** pricing, **disputes**, and farmer-side claim views (`/farmer/claims`) with farmer loss reports.
-- **Claim requests:** a farmer applies for a claim on a farm (dashboard → Apply for claim). The insurer opens it in the Command Centre, sets the simulated rainfall, and the farm-only 3D view shows the AI + formula assessment on the right. The amount comes from the claim engine; the LLM only explains it. Approve/reject creates the claim record; hold keeps the request open. The old farmer "Report damage" card was removed.
-- Weather and sensors are simulated; all payments are simulated.
+## Run locally
 
-## What was added after Stage 6
+Credentials and first-time setup: see [SETUP.md](SETUP.md).  
+`backend/.env` (gitignored) must hold the Firebase service-account values and `CLOUDINARY_URL`.
 
-**Farm registration with manual boundary tracing** (`/farmer/farms/new`)
-- 2D satellite map opening on a bundled example farmland image (`frontend/public/example-farmland.jpg`, geo-referenced) so many field plots are always visible; live Esri tiles sit underneath and a place search (Nominatim) can move the map elsewhere.
-- The farmer **manually** traces the boundary: Start Drawing → click corners → Finish Boundary, with undo, clear, redraw and draggable corners. Self-crossing or tiny/huge shapes are rejected.
-- Area in hectares is computed from the traced polygon; a review step shows name, location, boundary and area before **Confirm & Save Farm**. The system never auto-detects farms or verifies ownership.
+**Backend** (from `backend/`):
+```bash
+python3 -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+uvicorn app.main:app --reload --reload-dir app --port 8000
+```
 
-**Persistence**
-- Saving stores, in Firestore `farms/{farm_id}`: `farm_id`, `farmer_id` (Firebase uid), `coordinates` (`{lat,lng}` points), `latitude/longitude`, `area_hectares`, `boundary_geojson`, and `image_url` (Cloudinary link; also kept as `map_image_url`).
-- A snapshot of the traced map is uploaded to **Cloudinary through the backend** (`POST /api/farmers/farms/{id}/image`); the Cloudinary secret never reaches the browser. If the upload fails the farm is still saved.
-- **My Farms** shows each saved farm with its picture and area, and an **Edit boundary** button (`/farmer/farms/:id/edit`, `PUT /api/farmers/farms/{id}`) that reloads the saved polygon for adjusting or redrawing and refreshes the picture.
-- A farmer account now creates, at sign-up/login: `users/{uid}`, `farmer_profiles/{uid}` and `farmers/{uid}` (which also tracks `farm_ids`). The backend also auto-creates a missing profile on first farm save.
+**Frontend** (from `frontend/`):
+```bash
+npm install
+npm run dev
+```
 
-**Insurer side**
-- The Operations Map opens in **3D** (terrain + extruded farm polygons, taller for active policies). Clicking a farm opens its detail panel with the farmer-traced picture.
-- The farmer registry/detail pages use string farmer ids from the backend.
+| URL | Purpose |
+|---|---|
+| `http://localhost:5173` | Landing page |
+| `http://localhost:5173/login` | Sign in |
+| `http://localhost:5173/register` | Farmer registration |
+| `http://localhost:8000/docs` | FastAPI interactive docs |
 
-**Debugging aids**
-- Saving logs each step with timings in the browser console (filter `farm-save`); the backend logs Cloudinary upload timing.
+**Demo accounts** (provisioned on first login):
 
-## Known setup notes
-- **Firestore hang on some macOS/Python 3.14 setups:** gRPC's default DNS resolver can fail ("Could not contact DNS servers"). `app/__init__.py` sets `GRPC_DNS_RESOLVER=native` before gRPC loads; keep it.
-- Firestore rules are currently fully open (development only) — lock them down before any real deployment.
-- Registration happens in the browser (Firebase Auth + Firestore); the backend does not see it.
+| Email | Role |
+|---|---|
+| `farmer@paratrust.dev` | Farmer |
+| `insurer@paratrust.dev` | Insurer |
+| `auditor@paratrust.dev` | Auditor |
+| `admin@paratrust.dev` | Admin |
 
-## Next phase
-Finish stages 10–12 (audit, financial reconciliation, integration and demo) and harden Firestore rules for deployment.
+---
+
+## Key engineering notes
+
+- **Firestore hang on some macOS/Python 3.14 setups**: gRPC's default DNS resolver can fail. `app/__init__.py` sets `GRPC_DNS_RESOLVER=native` before gRPC loads.
+- **`--reload-dir app`** on the uvicorn command matters — without it, installing packages into the venv triggers reload storms.
+- **Firestore rules are fully open** (development only) — lock them down before any real deployment.
+- **Farm registration never auto-detects or verifies ownership** — the farmer manually traces the boundary; the system records it as-is.
+- **The LLM only explains** — every payout amount comes from the deterministic engine. If the LLM is unavailable, the engine continues to function.
+- **Duplicate payment prevention** — idempotency key `farm_id + event_id + policy_id` enforced at database level; replaying the same event never creates a second payment.
+
+---
 
 Full plan: [docs/ROADMAP.md](docs/ROADMAP.md) · Stage notes: [docs/stages/](docs/stages/)

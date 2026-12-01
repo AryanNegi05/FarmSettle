@@ -73,6 +73,10 @@ firebase-debug.log*
 firestore-debug.log*
 ui-debug.log*
 
+# Kiro / Claude AI workspace config
+.claude/
+.kiro/
+
 # OS & Editor
 .DS_Store
 .DS_Store?
