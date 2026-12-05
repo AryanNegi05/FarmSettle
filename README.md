@@ -19,7 +19,8 @@ FarmTrust combines AI agents, satellite imagery, sensor networks, and a determin
    - [Claims & payments](#claims--payments)
    - [Basis Risk Monitor](#basis-risk-monitor)
    - [Real-data replay (RWBCIS)](#real-data-replay-rwbcis)
-   - [Auditor console](#auditor-console)
+   - [Auditor console & Audit Trail](#auditor-console)
+   - [Admin panel](#admin-panel)
 5. [Architecture](#architecture)
 6. [Stage completion status](#stage-completion-status)
 7. [Run locally](#run-locally)
@@ -83,14 +84,14 @@ The payout amount is always determined by the formula, never by the LLM:
 
 ![Landing hero](docs/img/screenshots/01_landing_hero.png)
 
-![Landing features](docs/img//screenshots/01_landing_features.png)
+![Landing features](docs/img/screenshots/01_landing_features.png)
 
 | Role | Access | Key pages |
 |---|---|---|
 | **Farmer** | Own farms, policies, claims | Dashboard, My Farms, Farm Map, Claims, Bank, Profile |
 | **Insurer** | All farms, all policies, full operations | Dashboard, Farmer Registry, Policies, Operations Map, Command Centre, Claims, Basis Risk, Replay |
-| **Auditor** | Read-only across all insurer views | Audit Console → Claims, Command Centre, Basis Risk, Replay, Farmers, Policies |
-| **Admin** | Full platform access | All insurer routes + admin panel |
+| **Auditor** | Read-only across all insurer views | Audit Trail (`/auditor/audit`), Claims, Command Centre, Basis Risk, Replay, Farmers, Policies |
+| **Admin** | Full platform access | Admin panel (live stats + all routes), Audit Trail, all insurer routes |
 
 ---
 
@@ -240,6 +241,18 @@ Right sidebar contains:
 - **Sensors** — total sensor count slider, fault injection (spike / stuck / drift / dead) targeting specific gauges
 - **Storm timeline** — Play / Reset, life-cycle progress slider (build-up → peak → fade)
 
+#### Agent investigation panel
+
+**🤖 Run agent investigation** button in the top header bar (insurer and admin only). Clicking it runs all four LangGraph agents against the current slider state and opens a slide-over panel showing:
+
+- Per-agent summaries (LLM-generated if a key is configured, deterministic template text otherwise) and any concerns raised
+- Per-farm compliance outcome — ready for approval / needs investigation / blocked / no action — with the engine's explanation
+- Full tool-call and hand-off trace (expandable), including timing for each step
+- LLM status badge — which model was used, or "templated text" if no key is set
+- **Send N claim(s) to review queue** button — creates claims in AWAITING_APPROVAL / UNDER_INVESTIGATION status and navigates to `/insurer/claims` automatically. Nothing is approved or paid until a person acts there.
+
+![Command Centre agent investigation](docs/img/screenshots/08_command_agent.png)
+
 ---
 
 ### Claims & payments
@@ -292,9 +305,35 @@ Right sidebar contains:
 
 ### Auditor console
 
-`/auditor` — read-only access to the full insurer view.
+`/auditor` — landing hub with a prominent link to the Audit Trail and read-only access to all insurer views.
 
-Six cards: Claims, Command Centre, Basis Risk, Replay, Farmers, Policies. The auditor can inspect every claim decision and its evidence, replay agent actions, verify calculations against stored inputs, and validate the full chain.
+#### Audit Trail — `/auditor/audit`
+
+![Audit trail](docs/img/screenshots/16_audit_trail.png)
+
+**Summary cards** — total claims, decisions, payments, total paid (simulated). Status breakdown badges and decision-maker activity table show which user UIDs have taken how many actions.
+
+**Decisions tab** — every claim status-change event across the whole platform, newest first. Searchable by claim ID, farm ID, event ID, actor or reason text. Filterable by transition status (AWAITING_APPROVAL → APPROVED → PAID etc.). Each row shows: actor UID, timestamp, from → to status, amount, claim/event IDs, and an expandable reason field. Agent run ID is shown when the claim originated from an investigation.
+
+**Payments tab** — every simulated payment record with destination (masked account, bank name, holder), transaction reference, and an inline reconciliation badge confirming that the sum of PAID claims equals the sum of payment records.
+
+**Agent runs tab** — all saved agent investigations (most recent 20). Each shows the event ID, approval status, LLM badge, elapsed time, all four agent summaries, and an expandable full tool-call/hand-off trace.
+
+---
+
+### Admin panel
+
+`/admin` — full platform access with live stats.
+
+**Platform snapshot** — total claims, decisions, payments and simulated total paid, pulled live on load. Second row shows awaiting approval, under investigation, approved unpaid and disputed counts.
+
+**Decision activity** — bar chart of action counts by user UID across the platform.
+
+**Quick access** — direct links to the Audit Trail and Audit Console.
+
+**Operations grid** — the full insurer operations dashboard: Farmer Registry, Policy Management, Command Centre, Claims & Payments, Basis Risk, Replay.
+
+![Admin dashboard](docs/img/screenshots/17_admin_dashboard.png)
 
 ---
 
@@ -304,7 +343,7 @@ Six cards: Claims, Command Centre, Basis Risk, Replay, Farmers, Policies. The au
 backend/    FastAPI · Firebase Auth + Firestore · Cloudinary
   app/api         auth, farmers, policies, geo, sensors, simulation,
                   risk, claims, claim_requests, command, agents,
-                  basis_risk, backtest, premium, my_claims
+                  basis_risk, backtest, premium, my_claims, audit
   app/core        config, Firebase auth, role guards
   app/services    firestore, cloudinary, geo, simulation,
                   fault_detection (LightGBM), risk (GP/Kriging),
@@ -313,7 +352,7 @@ backend/    FastAPI · Firebase Auth + Firestore · Cloudinary
                   rwbcis_backtest, agents/
 
 frontend/   React 18 · TypeScript · Vite · MapLibre GL JS · Tailwind CSS
-  src/features    landing, auth, farmer, insurer, auditor, admin,
+  src/features    landing, auth, farmer, insurer, auditor (dashboard + audit trail), admin,
                   map, simulation, sensors, risk
   src/api         typed fetch wrappers for every backend route
   src/i18n        English, Hindi (hi), Marathi (mr)
@@ -343,10 +382,11 @@ frontend/   React 18 · TypeScript · Vite · MapLibre GL JS · Tailwind CSS
 | 4 | Weather & flood simulation | ✅ Complete |
 | 5 | Sensor fault detection & trust scoring (LightGBM) | ✅ Complete |
 | 6 | Farm-level risk assessment (GP/Kriging, ERA5) | ✅ Complete |
-| 7 | Four AI agents (LangGraph) | 🟡 Built — `/insurer/agents`, `backend/app/services/agents` |
+| 7 | Four AI agents (LangGraph) | ✅ Built — Command Centre → "Run agent investigation", `backend/app/services/agents` |
 | 8 | Claim calculation — deterministic engine + approvals | ✅ Backend complete |
-| 9 | Insurer claims review & simulated payments | 🟡 Core flow built — `/insurer/claims` |
-| 10–12 | Farmer tracking, audit, integration & demo | 🟡 Farmer claim views and disputes built; audit and demo polish pending |
+| 9 | Insurer claims review & simulated payments | ✅ Built — `/insurer/claims` |
+| 10–12 | Farmer tracking, audit, integration & demo | 🟡 Farmer claim views and disputes built; demo polish pending |
+| 11 | Audit console | ✅ Built — `/auditor/audit` (decision timeline, payments, agent runs) |
 | 13 | Farm-level 3D monitoring & rainfall simulation | 🟡 First version built — `/insurer/command` |
 | 14 | Basis risk monitor & sensor forensics | 🟡 Built — `/insurer/basis-risk`, Command Centre sensor panel |
 
@@ -394,8 +434,17 @@ npm run dev
 - **`--reload-dir app`** on the uvicorn command matters — without it, installing packages into the venv triggers reload storms.
 - **Firestore rules are fully open** (development only) — lock them down before any real deployment.
 - **Farm registration never auto-detects or verifies ownership** — the farmer manually traces the boundary; the system records it as-is.
-- **The LLM only explains** — every payout amount comes from the deterministic engine. If the LLM is unavailable, the engine continues to function.
+- **The LLM only explains** — every payout amount comes from the deterministic engine. Agent explanations are written by Gemini (`gemini-flash-lite-latest` via Google's OpenAI-compatible endpoint). If `LLM_API_KEY` is not configured, explanations fall back to deterministic template text — the pipeline and all four agents still run; only the natural-language summaries differ.
 - **Duplicate payment prevention** — idempotency key `farm_id + event_id + policy_id` enforced at database level; replaying the same event never creates a second payment.
+- **LightGBM model trains on startup** — the sensor-fault classifier is trained from synthetic data once per process start (seeded, deterministic) and cached. First request after a cold start may be ~1–2 s slower.
+
+## Future scope
+
+- **Notifications** — SMS/WhatsApp/email alerts (claim created, decision made, challenge answered). The data hooks exist in the claims and disputes services; delivery requires a provider integration (Twilio, MSG91, etc.).
+- **Financial export** — CSV/PDF download of the audit decision log and payment ledger.
+- **Satellite evidence** — wiring real satellite imagery into Agent 2 (Sensor Investigation) for independent corroboration of sensor readings.
+- **Photo evidence on disputes** — farmers attaching images to a challenge.
+- **Real payment rails** — Razorpay client is implemented (`backend/app/services/razorpay_client.py`) but gated behind `payment_mode != "sim"`. Enabling it requires Razorpay credentials and a verified bank account flow.
 
 ---
 

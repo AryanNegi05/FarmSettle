@@ -19,11 +19,15 @@ import {
   CCFarm, CCPreset, CCResult, CCSensor, CCSeries, CCSummary, FaultType, evaluateCommand, getFarmSeries, getPresets, getSensorForensics, SensorForensics,
 } from "../../../api/command";
 import { EXAMPLE_FARMLAND_COORDS, EXAMPLE_FARMLAND_URL } from "../../map/exampleFarmland";
+import { useNavigate } from "react-router-dom";
 import ControlsPanel, { Controls } from "./ControlsPanel";
 import AssessPanel from "./AssessPanel";
+import AgentPanel from "./AgentPanel";
 import SensorPanel from "./SensorPanel";
 import { ClaimRequest, listClaimRequests } from "../../../api/claimRequests";
 import FarmPanel from "./FarmPanel";
+import { runAgents } from "../../../api/agents";
+import type { AgentRun } from "../../../api/agents";
 import {
   RISK_COLOUR, RISK_LABEL, circleFeatures, evidenceLinks, farmBounds, farmFeatures, inr, landFeature,
   rippleFeatures, sensorPoints, sensorTowers, stormFeature,
@@ -54,6 +58,7 @@ const OPEN_STATUS = ['pending', 'assessed', 'on_hold'];
 
 export default function CommandCentrePage() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const wantedFarm = searchParams.get("farm");
   const wantedApplied = useRef(false);
@@ -90,6 +95,12 @@ export default function CommandCentrePage() {
   const [tl, setTl] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
 
+  // ── Agent investigation state ─────────────────────────────────────────────
+  const [agentRun, setAgentRun] = useState<AgentRun | null>(null);
+  const [agentRunning, setAgentRunning] = useState(false);
+  const [agentError, setAgentError] = useState<string | null>(null);
+  const [showAgent, setShowAgent] = useState(false);
+
   const placingRef = useRef(false);
   placingRef.current = placingStorm;
   const resultRef = useRef<CCResult | null>(null);
@@ -119,6 +130,18 @@ export default function CommandCentrePage() {
   function resetAll() {
     setPlaying(false); setTl(null); setSelectedFarmId(null); setSelectedSensorId(null);
     setControlsState(DEFAULT_CONTROLS); setActivePreset("normal");
+  }
+
+  async function runAgentInvestigation() {
+    setAgentRunning(true); setAgentError(null); setAgentRun(null); setShowAgent(true);
+    try {
+      const run = await runAgents(request);
+      setAgentRun(run);
+    } catch (e) {
+      setAgentError(e instanceof Error ? e.message : "Agent investigation failed");
+    } finally {
+      setAgentRunning(false);
+    }
   }
 
   // ── Live evaluation (debounced, stale responses ignored) ─────────────────
@@ -452,6 +475,15 @@ export default function CommandCentrePage() {
               Focused on {selectedFarm.name} · show all farms
             </button>
           )}
+          {(user?.role === "insurer" || user?.role === "admin") && (
+            <button
+              onClick={showAgent ? () => setShowAgent(false) : runAgentInvestigation}
+              disabled={agentRunning}
+              className={`text-xs font-semibold px-3 py-1.5 rounded-full border transition disabled:opacity-40 ${showAgent ? "border-accent text-accent bg-accent/5" : "border-line text-ink-soft hover:bg-sunken"}`}
+            >
+              {agentRunning ? "Investigating…" : showAgent ? "Hide agents" : "🤖 Run agent investigation"}
+            </button>
+          )}
         {result && <span className="text-[11px] text-ink-faint hidden md:block">{result.farms.length} farms · {result.sensors.length} sensors · {result.elapsed_ms} ms</span>}
         </div>
       </div>
@@ -516,6 +548,15 @@ export default function CommandCentrePage() {
             {!selectedFarm && <p className="text-ink-faint">Unmarked ground is land no farmer has registered yet.</p>}
           </div>
 
+          {showAgent && (
+            <AgentPanel
+              run={agentRun}
+              running={agentRunning}
+              error={agentError}
+              onClose={() => setShowAgent(false)}
+              onQueued={() => navigate("/insurer/claims")}
+            />
+          )}
           {sensorOpen && selectedSensorId && (
             <SensorPanel data={forensics && forensics.sensor.id === selectedSensorId ? forensics : null} loading={forensicsBusy} error={forensicsError}
               onClose={() => setSensorOpen(false)} onSelectSensor={(id) => { setSelectedSensorId(id); }}

@@ -23,6 +23,7 @@ from app.api.simulation import router as simulation_router
 from app.api.sensors import router as sensors_router
 from app.api.risk import router as risk_router
 from app.api.premium import router as premium_router
+from app.api.audit import router as audit_router
 
 app = FastAPI(title="FarmTrust API", version="2.0.0 - Firebase")
 
@@ -51,6 +52,7 @@ app.include_router(basis_risk_router)
 app.include_router(claim_requests_router)
 app.include_router(my_claim_requests_router)
 app.include_router(premium_router)
+app.include_router(audit_router)
 
 @app.get("/health")
 def health_root() -> dict:
