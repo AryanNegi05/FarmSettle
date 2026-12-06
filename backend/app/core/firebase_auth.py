@@ -58,9 +58,11 @@ try:
         logger.info(f"Firebase env vars loaded - Project: {project_id}, Email: {client_email}")
         cred = credentials.Certificate(service_account_info)
     else:
-        # Fallback to credentials file
-        logger.info("Loading Firebase credentials from file")
-        cred = credentials.Certificate(settings.firebase_credentials_path)
+        # Fallback to credentials file - look relative to this file's directory
+        cred_path = os.path.join(os.path.dirname(__file__), "..", "..", "firebase-credentials.json")
+        cred_path = os.path.abspath(cred_path)
+        logger.info(f"Loading Firebase credentials from file: {cred_path}")
+        cred = credentials.Certificate(cred_path)
     
     firebase_admin.initialize_app(cred)
     db = firestore.client()

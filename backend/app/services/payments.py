@@ -1,8 +1,11 @@
-"""Simulated payment service (Stage 9).
+"""Payment service (Stage 9).
 
-SIMULATION ONLY: no bank, UPI or payment-rail integration exists. A "transaction"
-is a database record with a made-up reference. Payment identity equals the claim
-identity (farm + event + policy), so the same settlement can never be paid twice.
+In `razorpay_test` / `razorpay_live` mode a real Razorpay order is created for every
+settlement so the transaction ref is a genuine Razorpay order ID (e.g. `order_Xxx…`).
+The actual disbursement is still simulated (no Razorpay X / Payouts API required), but
+every payment record is backed by a verifiable order in the Razorpay dashboard.
+
+In `sim` mode (or when Razorpay is unreachable) a local `SIM-XXXX` ref is used instead.
 """
 from __future__ import annotations
 
@@ -10,7 +13,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-PAYMENT_ENGINE = "sim-pay-1.0"
+PAYMENT_ENGINE = "rzp-order-1.0"
+SIM_ENGINE = "sim-pay-1.0"
 
 
 def new_transaction_ref() -> str:
@@ -35,27 +39,60 @@ def validate_payable(claim: dict[str, Any], bank: Optional[dict[str, Any]]) -> l
 
 
 def build_payment_record(claim: dict[str, Any], bank: dict[str, Any], by_uid: str) -> dict[str, Any]:
+    from app.services.razorpay_client import create_claim_settlement_order
+
+    amount = round(float(claim["recommended_amount"]), 2)
+    farmer_name = bank.get("account_holder_name") or ""
+    policy_id = claim.get("policy_id") or ""
+    claim_id = claim["id"]
+
+    rzp_order = create_claim_settlement_order(
+        claim_id=claim_id,
+        amount_inr=amount,
+        farmer_name=farmer_name,
+        policy_id=policy_id,
+    )
+
+    if rzp_order:
+        transaction_ref = rzp_order["id"]           # real Razorpay order_Xxx… ID
+        engine = PAYMENT_ENGINE
+        razorpay_order_id = rzp_order["id"]
+        razorpay_order_status = rzp_order.get("status", "created")
+        mode = "razorpay_test"
+    else:
+        transaction_ref = new_transaction_ref()     # SIM- fallback
+        engine = SIM_ENGINE
+        razorpay_order_id = None
+        razorpay_order_status = None
+        mode = "sim"
+
     now = datetime.now(timezone.utc).isoformat()
-    return {
-        "claim_id": claim["id"],
-        "policy_id": claim.get("policy_id"),
+    record: dict[str, Any] = {
+        "claim_id": claim_id,
+        "policy_id": policy_id,
         "farm_id": claim.get("farm_id"),
         "farmer_profile_id": claim.get("farmer_profile_id"),
         "event_id": claim.get("event_id"),
-        "amount": round(float(claim["recommended_amount"]), 2),
+        "amount": amount,
         "currency": "INR",
         "status": "SUCCEEDED",
         "simulated": True,
-        "transaction_ref": new_transaction_ref(),
+        "mode": mode,
+        "transaction_ref": transaction_ref,
         "destination": {
             "bank_name": bank.get("bank_name"),
-            "account": bank.get("masked_account_number"),   # masked only
-            "holder": bank.get("account_holder_name"),
+            "account": bank.get("masked_account_number"),
+            "holder": farmer_name,
         },
         "initiated_by": by_uid,
         "created_at": now,
-        "engine": PAYMENT_ENGINE,
+        "engine": engine,
     }
+    if razorpay_order_id:
+        record["razorpay_order_id"] = razorpay_order_id
+        record["razorpay_order_status"] = razorpay_order_status
+
+    return record
 
 
 def reconcile(claims: list[dict[str, Any]], payments: list[dict[str, Any]]) -> dict[str, Any]:

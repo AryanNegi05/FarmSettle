@@ -19,11 +19,15 @@ import {
   CCFarm, CCPreset, CCResult, CCSensor, CCSeries, CCSummary, FaultType, evaluateCommand, getFarmSeries, getPresets, getSensorForensics, SensorForensics,
 } from "../../../api/command";
 import { EXAMPLE_FARMLAND_COORDS, EXAMPLE_FARMLAND_URL } from "../../map/exampleFarmland";
+import { useNavigate } from "react-router-dom";
 import ControlsPanel, { Controls } from "./ControlsPanel";
 import AssessPanel from "./AssessPanel";
+import AgentPanel from "./AgentPanel";
 import SensorPanel from "./SensorPanel";
 import { ClaimRequest, listClaimRequests } from "../../../api/claimRequests";
 import FarmPanel from "./FarmPanel";
+import { runAgents } from "../../../api/agents";
+import type { AgentRun } from "../../../api/agents";
 import {
   RISK_COLOUR, RISK_LABEL, circleFeatures, evidenceLinks, farmBounds, farmFeatures, inr, landFeature,
   rippleFeatures, sensorPoints, sensorTowers, stormFeature,
@@ -40,9 +44,9 @@ const MAX_BOUNDS: [[number, number], [number, number]] = [
 ];
 
 // No external basemap: just a dark background behind the land image.
-const BLANK_STYLE: maplibregl.StyleSpecification = {
+const BLANK_STYLE = {
   version: 8, sources: {}, layers: [{ id: "bg", type: "background", paint: { "background-color": "#06101d" } }],
-};
+} as const;
 
 const DEFAULT_CONTROLS: Controls = { district: 2, storm: null, faults: {}, overrides: {}, farmAdjust: {}, sensorCount: 18 };
 const EMPTY: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
@@ -54,6 +58,7 @@ const OPEN_STATUS = ['pending', 'assessed', 'on_hold'];
 
 export default function CommandCentrePage() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const wantedFarm = searchParams.get("farm");
   const wantedApplied = useRef(false);
@@ -90,6 +95,12 @@ export default function CommandCentrePage() {
   const [tl, setTl] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
 
+  // ── Agent investigation state ─────────────────────────────────────────────
+  const [agentRun, setAgentRun] = useState<AgentRun | null>(null);
+  const [agentRunning, setAgentRunning] = useState(false);
+  const [agentError, setAgentError] = useState<string | null>(null);
+  const [showAgent, setShowAgent] = useState(false);
+
   const placingRef = useRef(false);
   placingRef.current = placingStorm;
   const resultRef = useRef<CCResult | null>(null);
@@ -119,6 +130,18 @@ export default function CommandCentrePage() {
   function resetAll() {
     setPlaying(false); setTl(null); setSelectedFarmId(null); setSelectedSensorId(null);
     setControlsState(DEFAULT_CONTROLS); setActivePreset("normal");
+  }
+
+  async function runAgentInvestigation() {
+    setAgentRunning(true); setAgentError(null); setAgentRun(null); setShowAgent(true);
+    try {
+      const run = await runAgents(request);
+      setAgentRun(run);
+    } catch (e) {
+      setAgentError(e instanceof Error ? e.message : "Agent investigation failed");
+    } finally {
+      setAgentRunning(false);
+    }
   }
 
   // ── Live evaluation (debounced, stale responses ignored) ─────────────────
@@ -191,7 +214,7 @@ export default function CommandCentrePage() {
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
     const map = new maplibregl.Map({
-      container: containerRef.current, style: BLANK_STYLE, bounds: LAND_BOUNDS, fitBoundsOptions: { padding: 30 },
+      container: containerRef.current, style: BLANK_STYLE as any, bounds: LAND_BOUNDS, fitBoundsOptions: { padding: 30 },
       maxBounds: MAX_BOUNDS, minZoom: 14, maxZoom: 20, pitch: 55, bearing: -12, maxPitch: 75, attributionControl: false,
     });
     mapRef.current = map;
@@ -243,7 +266,7 @@ export default function CommandCentrePage() {
       ripple("ripple-a"); ripple("ripple-b");
 
       // Selection: glowing outline, plus a taller "risen" block in 3D.
-      const none = ["==", ["get", "farm_id"], ""] as maplibregl.FilterSpecification;
+      const none = ["==", ["get", "farm_id"], ""] as any;
       map.addLayer({ id: "selected-3d", type: "fill-extrusion", source: "farms", filter: none, layout: { visibility: "none" },
         paint: { "fill-extrusion-color": "#22d3ee", "fill-extrusion-height": 26, "fill-extrusion-base": 0, "fill-extrusion-opacity": 0.6 } });
       map.addLayer({ id: "selected-glow", type: "line", source: "farms", filter: none, paint: { "line-color": "#22d3ee", "line-width": 12, "line-blur": 7, "line-opacity": 0.8 } });
@@ -361,14 +384,14 @@ export default function CommandCentrePage() {
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
-    const f = ["==", ["get", "farm_id"], selectedFarmId ?? ""] as maplibregl.FilterSpecification;
+    const f = ["==", ["get", "farm_id"], selectedFarmId ?? ""] as any;
     for (const l of ["selected-3d", "selected-glow", "selected-line"]) map.setFilter(l, f);
   }, [selectedFarmId, mapReady]);
 
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
-    const f = visibleIds ? (["in", ["get", "farm_id"], ["literal", visibleIds]] as maplibregl.FilterSpecification) : null;
+    const f = visibleIds ? (["in", ["get", "farm_id"], ["literal", visibleIds]] as any) : null;
     for (const l of FARM_LAYERS) map.setFilter(l, f);
   }, [visibleIds, mapReady]);
 
@@ -452,6 +475,15 @@ export default function CommandCentrePage() {
               Focused on {selectedFarm.name} · show all farms
             </button>
           )}
+          {(user?.role === "insurer" || user?.role === "admin") && (
+            <button
+              onClick={showAgent ? () => setShowAgent(false) : runAgentInvestigation}
+              disabled={agentRunning}
+              className={`text-xs font-semibold px-3 py-1.5 rounded-full border transition disabled:opacity-40 ${showAgent ? "border-accent text-accent bg-accent/5" : "border-line text-ink-soft hover:bg-sunken"}`}
+            >
+              {agentRunning ? "Investigating…" : showAgent ? "Hide agents" : "🤖 Run agent investigation"}
+            </button>
+          )}
         {result && <span className="text-[11px] text-ink-faint hidden md:block">{result.farms.length} farms · {result.sensors.length} sensors · {result.elapsed_ms} ms</span>}
         </div>
       </div>
@@ -516,6 +548,15 @@ export default function CommandCentrePage() {
             {!selectedFarm && <p className="text-ink-faint">Unmarked ground is land no farmer has registered yet.</p>}
           </div>
 
+          {showAgent && (
+            <AgentPanel
+              run={agentRun}
+              running={agentRunning}
+              error={agentError}
+              onClose={() => setShowAgent(false)}
+              onQueued={() => navigate("/insurer/claims")}
+            />
+          )}
           {sensorOpen && selectedSensorId && (
             <SensorPanel data={forensics && forensics.sensor.id === selectedSensorId ? forensics : null} loading={forensicsBusy} error={forensicsError}
               onClose={() => setSensorOpen(false)} onSelectSensor={(id) => { setSelectedSensorId(id); }}

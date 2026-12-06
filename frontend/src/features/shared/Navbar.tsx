@@ -3,6 +3,7 @@ import { useAuth } from "../../hooks/useAuth";
 import { homeFor, navFor } from "./nav";
 import { useI18n } from "../../i18n";
 import LanguageSwitcher from "./LanguageSwitcher";
+import NotificationBell from "./NotificationBell";
 
 const FARMER_NAV: Record<string, string> = {
   "/farmer": "nav.dashboard", "/farmer/farms": "nav.farms", "/farmer/claims": "nav.claims", "/farmer/policy": "nav.policy",
@@ -43,6 +44,7 @@ export default function Navbar() {
 
           <div className="flex items-center gap-3 text-sm shrink-0">
             {user?.role === "farmer" && <LanguageSwitcher />}
+            {user?.role === "farmer" && <NotificationBell />}
             {user ? (
               <>
                 <span className="text-ink-muted hidden xl:inline">

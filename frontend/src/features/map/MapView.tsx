@@ -25,7 +25,7 @@ import type { SimulationSnapshot } from "../../api/simulation";
 // ─── Constants ─────────────────────────────────────────────────────────────
 
 // ESRI World Imagery — public tile service, no API key required.
-const SATELLITE_STYLE: maplibregl.StyleSpecification = {
+const SATELLITE_STYLE = {
   version: 8,
   sources: {
     esri: {
@@ -46,7 +46,7 @@ const SATELLITE_STYLE: maplibregl.StyleSpecification = {
     { id: "satellite", type: "raster", source: "esri" },
     { id: "labels", type: "raster", source: "esri_labels", paint: { "raster-opacity": 0.7 } },
   ],
-};
+} as const;
 
 // Demo district centre (Vidarbha / Nagpur basin). Used as the initial view when
 // no farm centroid is available.
@@ -349,10 +349,10 @@ export default function MapView({
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: SATELLITE_STYLE,
+      style: SATELLITE_STYLE as any,
       center: centre,
       zoom,
-      attributionControl: { compact: true },
+      attributionControl: { compact: true } as any,
     });
 
     mapRef.current = map;
@@ -396,7 +396,7 @@ export default function MapView({
             encoding: "terrarium",
           });
         }
-        map.setTerrain({ source: "terrain-dem", exaggeration: 1.6 });
+        (map as any).setTerrain?.({ source: "terrain-dem", exaggeration: 1.6 });
 
         if (!map.getLayer(FARMS_3D) && map.getSource("farms")) {
           map.addLayer({
@@ -449,7 +449,7 @@ export default function MapView({
       }
     } else {
       try {
-        map.setTerrain(null);
+        (map as any).setTerrain?.(null);
         for (const id of [FARMS_3D, FLOOD_3D]) {
           if (map.getLayer(id)) map.removeLayer(id);
         }

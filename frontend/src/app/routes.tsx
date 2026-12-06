@@ -22,6 +22,7 @@ import BacktestPage from "../features/insurer/BacktestPage";
 import CommandCentrePage from "../features/insurer/command/CommandCentrePage";
 import BasisRiskPage from "../features/insurer/BasisRiskPage";
 import AuditorDashboard from "../features/auditor/AuditorDashboard";
+import AuditConsolePage from "../features/auditor/AuditConsolePage";
 import AdminDashboard from "../features/admin/AdminDashboard";
 import ProtectedRoute from "../features/shared/ProtectedRoute";
 import AccessDenied from "../features/shared/AccessDenied";
@@ -214,6 +215,14 @@ export default function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={["auditor", "admin"]}>
             <AuditorDashboard />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/auditor/audit"
+        element={
+          <ProtectedRoute allowedRoles={["auditor", "admin", "insurer"]}>
+            <AuditConsolePage />
           </ProtectedRoute>
         }
       />

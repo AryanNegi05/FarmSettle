@@ -10,7 +10,7 @@ interface AuthContextValue {
   token: string | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<UserRole>;
-  register: (data: RegisterPayload) => Promise<void>;
+  register: (data: RegisterPayload) => Promise<UserRole>;
   logout: () => void;
 }
 
@@ -93,8 +93,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return res.role;
   }
 
-  async function register(data: RegisterPayload) {
-    await authApi.register(data);
+  async function register(data: RegisterPayload): Promise<UserRole> {
+    const profile = await authApi.register(data);
+    return profile.role;
   }
 
   async function logout() {

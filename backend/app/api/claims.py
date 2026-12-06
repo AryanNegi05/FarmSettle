@@ -142,12 +142,14 @@ async def pay_claim(claim_id: str, current_user=Depends(require_role(*DECIDE_ROL
 
     history = list(claim.get("history", []))
     now = _now()
+    is_rzp = payment.get("razorpay_order_id") is not None
+    ref = payment["transaction_ref"]
     history.append({"at": now, "by": current_user.uid, "from": "APPROVED", "to": "PAYMENT_PENDING",
-                    "reason": "Payment instruction created (simulated)"})
+                    "reason": f"{'Razorpay order' if is_rzp else 'Simulated payment'} initiated: {ref}"})
     history.append({"at": now, "by": current_user.uid, "from": "PAYMENT_PENDING", "to": "PAID",
-                    "reason": f"Simulated transaction {payment['transaction_ref']} succeeded"})
+                    "reason": f"{'Razorpay order' if is_rzp else 'Simulated transaction'} {ref} succeeded"})
     updated = firestore_service.update_claim(claim_id, {
-        "status": "PAID", "history": history, "transaction_ref": payment["transaction_ref"], "paid_at": now,
+        "status": "PAID", "history": history, "transaction_ref": ref, "paid_at": now,
     })
     return {"claim": updated, "payment": payment, "created": True}
 

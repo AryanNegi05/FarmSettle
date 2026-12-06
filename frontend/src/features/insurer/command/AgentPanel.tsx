@@ -12,8 +12,8 @@ const STATUS: Record<string, { label: string; cls: string }> = {
 };
 const KIND_ICON: Record<string, string> = { tool: "🔧", handoff: "➜", llm: "💬", note: "📝", error: "⚠️" };
 
-export default function AgentPanel({ run, running, error, onClose }: {
-  run: AgentRun | null; running: boolean; error: string | null; onClose: () => void;
+export default function AgentPanel({ run, running, error, onClose, onQueued }: {
+  run: AgentRun | null; running: boolean; error: string | null; onClose: () => void; onQueued?: () => void;
 }) {
   const [showTrace, setShowTrace] = useState(true);
   const [queued, setQueued] = useState<QueuedClaim[] | null>(null);
@@ -23,7 +23,14 @@ export default function AgentPanel({ run, running, error, onClose }: {
   async function queue() {
     if (!run) return;
     setQueueing(true); setQError(null);
-    try { setQueued((await queueAgentClaims(run.id)).queued); }
+    try {
+      const result = await queueAgentClaims(run.id);
+      setQueued(result.queued);
+      if (result.queued.some((q) => q.created) && onQueued) {
+        // Short delay so the user sees the success message before navigating
+        window.setTimeout(onQueued, 1200);
+      }
+    }
     catch (e) { setQError(e instanceof Error ? e.message : "Could not queue claims"); }
     finally { setQueueing(false); }
   }
