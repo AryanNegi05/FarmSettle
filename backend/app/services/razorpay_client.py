@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 from typing import Any
 
 import httpx
@@ -10,6 +11,7 @@ import httpx
 from app.core.config import settings
 
 API = "https://api.razorpay.com/v1"
+log = logging.getLogger(__name__)
 
 
 def configured() -> bool:
@@ -30,6 +32,39 @@ def create_order(amount_inr: float, receipt: str, notes: dict[str, str]) -> dict
     if r.status_code >= 400:
         raise RuntimeError(f"Razorpay order failed: {r.status_code} {r.text}")
     return r.json()
+
+
+def create_claim_settlement_order(
+    claim_id: str,
+    amount_inr: float,
+    farmer_name: str,
+    policy_id: str,
+) -> dict[str, Any] | None:
+    """Create a Razorpay order representing this claim settlement.
+
+    Uses the Orders API (the only API available without Razorpay X).
+    Returns the full order dict on success, None if Razorpay is unreachable or
+    not configured — callers fall back to a SIM- reference in that case.
+    """
+    if not configured():
+        return None
+    try:
+        receipt = f"CLM-{claim_id[:20]}"
+        order = create_order(
+            amount_inr=amount_inr,
+            receipt=receipt,
+            notes={
+                "claim_id": claim_id[:100],
+                "policy_id": policy_id[:100],
+                "farmer": farmer_name[:100],
+                "purpose": "crop_insurance_settlement",
+            },
+        )
+        log.info("Razorpay order created: %s for claim %s (₹%.2f)", order.get("id"), claim_id, amount_inr)
+        return order
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Razorpay order creation failed (%s); falling back to SIM ref", exc)
+        return None
 
 
 def fetch_payment(payment_id: str) -> dict[str, Any]:

@@ -23,8 +23,8 @@ export default function RegisterPage() {
     setError("");
     setLoading(true);
     try {
-      await register(form);
-      const role = await login(form.email, form.password);
+      const role = await register(form);
+      await login(form.email, form.password);
       navigate(homeFor(role), { replace: true });
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Registration failed");

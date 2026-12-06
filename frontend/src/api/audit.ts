@@ -50,3 +50,22 @@ export const getAuditDecisions = () => apiFetch<AuditDecision[]>("/audit/decisio
 export const getAuditClaim = (id: string) => apiFetch<AuditClaimDetail>(`/audit/claims/${id}`);
 export const getAuditAgentRuns = () => apiFetch<AgentRun[]>("/audit/agent-runs");
 export const getAuditPayments = () => apiFetch<AuditPayments>("/audit/payments");
+
+// ── CSV exports (trigger browser download) ───────────────────────────────────
+
+function downloadCsv(url: string, filename: string) {
+  const token = localStorage.getItem("pt_token");
+  fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+    .then((r) => r.blob())
+    .then((blob) => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    });
+}
+
+const BASE = `${import.meta.env.VITE_API_URL ?? ""}/api`;
+export const exportDecisionsCsv = () => downloadCsv(`${BASE}/audit/decisions/export`, "audit_log.csv");
+export const exportPaymentsCsv  = () => downloadCsv(`${BASE}/audit/payments/export`,  "payment_ledger.csv");

@@ -117,6 +117,7 @@ The payout amount is always determined by the formula, never by the LLM:
 
 The farmer dashboard shows:
 - **Stats row** — active claims, total paid so far, active policies, registered farms and total hectares
+- **Notification bell** — in-app updates for every notable claim status change (created, under investigation, approved, paid, rejected, on hold, disputed). Red badge shows unread count (transitions into non-terminal statuses in the last 7 days). Clicking any notification goes directly to that claim. No external service required — derived from claim history.
 - **To-do banners** — context-aware nudges (add a farm, add a bank account, check verification status)
 - **Active claims** — each with a status tracker bar (Created → Under Investigation → Recommended → Awaiting Approval → Approved → Paid)
 - **Apply for a claim** — farmer selects a farm; the insurer then opens it in the Command Centre to assess
@@ -313,9 +314,11 @@ Right sidebar contains:
 
 **Summary cards** — total claims, decisions, payments, total paid (simulated). Status breakdown badges and decision-maker activity table show which user UIDs have taken how many actions.
 
-**Decisions tab** — every claim status-change event across the whole platform, newest first. Searchable by claim ID, farm ID, event ID, actor or reason text. Filterable by transition status (AWAITING_APPROVAL → APPROVED → PAID etc.). Each row shows: actor UID, timestamp, from → to status, amount, claim/event IDs, and an expandable reason field. Agent run ID is shown when the claim originated from an investigation.
+**Decisions tab** — every claim status-change event across the whole platform, newest first. Searchable by claim ID, farm ID, event ID, actor or reason text. Filterable by transition status (AWAITING_APPROVAL → APPROVED → PAID etc.). Each row shows: actor UID, timestamp, from → to status, amount, claim/event IDs, and an expandable reason field. Agent run ID is shown when the claim originated from an investigation. **⬇ Export CSV** button downloads the full audit log for offline analysis.
 
-**Payments tab** — every simulated payment record with destination (masked account, bank name, holder), transaction reference, and an inline reconciliation badge confirming that the sum of PAID claims equals the sum of payment records.
+![Audit CSV export button](docs/img/screenshots/18_audit_csv_export.png)
+
+**Payments tab** — every simulated payment record with destination (masked account, bank name, holder), transaction reference (real Razorpay order ID when `razorpay_test` mode is configured, or `SIM-` reference otherwise), and an inline reconciliation badge confirming that the sum of PAID claims equals the sum of payment records. **⬇ Export CSV** button downloads the complete payment ledger with Razorpay order IDs, destination details, and engine versions.
 
 **Agent runs tab** — all saved agent investigations (most recent 20). Each shows the event ID, approval status, LLM badge, elapsed time, all four agent summaries, and an expandable full tool-call/hand-off trace.
 
@@ -368,7 +371,9 @@ frontend/   React 18 · TypeScript · Vite · MapLibre GL JS · Tailwind CSS
 | Agent orchestration | LangGraph | Explicit state machine; each node is a named agent with typed inputs/outputs |
 | Auth | Firebase Auth | Per-role custom claims; token validated server-side on every request |
 | Image storage | Cloudinary | Farm boundary snapshots uploaded via backend; secret never touches the browser |
-| Payments | Simulated only | Idempotency key enforced at DB level; no real payment rails |
+| Payments | Razorpay (test mode) + simulation | Real Razorpay orders created for every settlement (verifiable in dashboard), actual disbursement simulated. Idempotency key enforced at DB level |
+| Audit export | CSV streaming | Full decision log and payment ledger downloadable for compliance filing |
+| Notifications | In-app only | Derived from claim history; no external provider. Future: SMS/WhatsApp via Twilio/MSG91 |
 
 ---
 
@@ -436,15 +441,17 @@ npm run dev
 - **Farm registration never auto-detects or verifies ownership** — the farmer manually traces the boundary; the system records it as-is.
 - **The LLM only explains** — every payout amount comes from the deterministic engine. Agent explanations are written by Gemini (`gemini-flash-lite-latest` via Google's OpenAI-compatible endpoint). If `LLM_API_KEY` is not configured, explanations fall back to deterministic template text — the pipeline and all four agents still run; only the natural-language summaries differ.
 - **Duplicate payment prevention** — idempotency key `farm_id + event_id + policy_id` enforced at database level; replaying the same event never creates a second payment.
+- **Razorpay integration** — Every simulated payment creates a real Razorpay order (test mode) with a verifiable `order_id` stored in the payment record and visible in the Razorpay dashboard. If Razorpay is unreachable, falls back to `SIM-` reference silently. Actual disbursement (Razorpay Payouts API) requires Razorpay X business verification.
+- **Audit export** — CSV download buttons on the Decisions and Payments tabs generate timestamped files (`audit_log_YYYYMMDD_HHMMSS.csv`, `payment_ledger_YYYYMMDD_HHMMSS.csv`) with full audit trail and payment details including Razorpay order IDs, destination accounts, and engine versions.
+- **In-app notifications (farmer)** — Bell icon in navbar (farmers only) shows unread count (red badge). Notifications derived from claim history: every status transition (created, approved, paid, rejected, etc.) becomes a notification with icon, title, and detail. Clicking any notification navigates to that claim. Auto-refreshes every 60 seconds. No external service or database table required — read-only view of existing claim data.
 - **LightGBM model trains on startup** — the sensor-fault classifier is trained from synthetic data once per process start (seeded, deterministic) and cached. First request after a cold start may be ~1–2 s slower.
 
 ## Future scope
 
-- **Notifications** — SMS/WhatsApp/email alerts (claim created, decision made, challenge answered). The data hooks exist in the claims and disputes services; delivery requires a provider integration (Twilio, MSG91, etc.).
-- **Financial export** — CSV/PDF download of the audit decision log and payment ledger.
+- **SMS/WhatsApp/email notifications** — the in-app notification system is built and working. Extending it to SMS/WhatsApp/email requires a provider integration (Twilio, MSG91, etc.). The data hooks exist in the claims and disputes services.
 - **Satellite evidence** — wiring real satellite imagery into Agent 2 (Sensor Investigation) for independent corroboration of sensor readings.
 - **Photo evidence on disputes** — farmers attaching images to a challenge.
-- **Real payment rails** — Razorpay client is implemented (`backend/app/services/razorpay_client.py`) but gated behind `payment_mode != "sim"`. Enabling it requires Razorpay credentials and a verified bank account flow.
+- **Real payment disbursement** — Razorpay Payouts API (requires Razorpay X business account). Current implementation creates real Razorpay orders for audit trail; actual money transfer is simulated.
 
 ---
 

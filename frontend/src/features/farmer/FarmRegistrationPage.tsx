@@ -24,7 +24,7 @@ const SEASONS = ["kharif", "rabi", "zaid"];
 const FARMLAND_CENTRE: [number, number] = [79.1496, 21.0281]; // [lng, lat]
 const FARMLAND_ZOOM = 16.3;
 
-const SATELLITE_STYLE: maplibregl.StyleSpecification = {
+const SATELLITE_STYLE = {
   version: 8,
   sources: {
     esri: {
@@ -36,7 +36,7 @@ const SATELLITE_STYLE: maplibregl.StyleSpecification = {
     },
   },
   layers: [{ id: "satellite", type: "raster", source: "esri" }],
-};
+} as const;
 
 /** Bundled example farmland image (public/example-farmland.jpg). It always loads,
  *  even if the live tile server is blocked, and is geo-referenced so traced
@@ -157,13 +157,13 @@ export default function FarmRegistrationPage() {
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: SATELLITE_STYLE,
+      style: SATELLITE_STYLE as any,
       center: FARMLAND_CENTRE,
       zoom: FARMLAND_ZOOM,
       minZoom: 12,
       maxZoom: 19.5,
       preserveDrawingBuffer: true, // lets us capture a snapshot of the traced map
-      attributionControl: { compact: true },
+      attributionControl: { compact: true } as any,
     });
     mapRef.current = map;
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
@@ -204,7 +204,7 @@ export default function FarmRegistrationPage() {
     let dragIndex: number | null = null;
     const startDrag = (e: maplibregl.MapMouseEvent | maplibregl.MapTouchEvent) => {
       if (stageRef.current !== "adjust" && stageRef.current !== "drawing") return;
-      const f = (e as maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }).features?.[0];
+      const f = (e as any).features?.[0];
       if (!f) return;
       e.preventDefault();
       dragIndex = f.properties?.index as number;

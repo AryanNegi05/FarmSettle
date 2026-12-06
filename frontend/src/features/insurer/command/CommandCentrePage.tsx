@@ -44,9 +44,9 @@ const MAX_BOUNDS: [[number, number], [number, number]] = [
 ];
 
 // No external basemap: just a dark background behind the land image.
-const BLANK_STYLE: maplibregl.StyleSpecification = {
+const BLANK_STYLE = {
   version: 8, sources: {}, layers: [{ id: "bg", type: "background", paint: { "background-color": "#06101d" } }],
-};
+} as const;
 
 const DEFAULT_CONTROLS: Controls = { district: 2, storm: null, faults: {}, overrides: {}, farmAdjust: {}, sensorCount: 18 };
 const EMPTY: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
@@ -214,7 +214,7 @@ export default function CommandCentrePage() {
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
     const map = new maplibregl.Map({
-      container: containerRef.current, style: BLANK_STYLE, bounds: LAND_BOUNDS, fitBoundsOptions: { padding: 30 },
+      container: containerRef.current, style: BLANK_STYLE as any, bounds: LAND_BOUNDS, fitBoundsOptions: { padding: 30 },
       maxBounds: MAX_BOUNDS, minZoom: 14, maxZoom: 20, pitch: 55, bearing: -12, maxPitch: 75, attributionControl: false,
     });
     mapRef.current = map;
@@ -266,7 +266,7 @@ export default function CommandCentrePage() {
       ripple("ripple-a"); ripple("ripple-b");
 
       // Selection: glowing outline, plus a taller "risen" block in 3D.
-      const none = ["==", ["get", "farm_id"], ""] as maplibregl.FilterSpecification;
+      const none = ["==", ["get", "farm_id"], ""] as any;
       map.addLayer({ id: "selected-3d", type: "fill-extrusion", source: "farms", filter: none, layout: { visibility: "none" },
         paint: { "fill-extrusion-color": "#22d3ee", "fill-extrusion-height": 26, "fill-extrusion-base": 0, "fill-extrusion-opacity": 0.6 } });
       map.addLayer({ id: "selected-glow", type: "line", source: "farms", filter: none, paint: { "line-color": "#22d3ee", "line-width": 12, "line-blur": 7, "line-opacity": 0.8 } });
@@ -384,14 +384,14 @@ export default function CommandCentrePage() {
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
-    const f = ["==", ["get", "farm_id"], selectedFarmId ?? ""] as maplibregl.FilterSpecification;
+    const f = ["==", ["get", "farm_id"], selectedFarmId ?? ""] as any;
     for (const l of ["selected-3d", "selected-glow", "selected-line"]) map.setFilter(l, f);
   }, [selectedFarmId, mapReady]);
 
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
-    const f = visibleIds ? (["in", ["get", "farm_id"], ["literal", visibleIds]] as maplibregl.FilterSpecification) : null;
+    const f = visibleIds ? (["in", ["get", "farm_id"], ["literal", visibleIds]] as any) : null;
     for (const l of FARM_LAYERS) map.setFilter(l, f);
   }, [visibleIds, mapReady]);
 

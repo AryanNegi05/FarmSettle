@@ -26,7 +26,7 @@ export interface Claim {
 }
 
 export interface Payment {
-  id: string; claim_id: string; amount: number; currency: string; status: string;
+  id: string; claim_id: string; policy_id: string; amount: number; currency: string; status: string;
   simulated: boolean; transaction_ref: string; created_at: string;
   destination: { bank_name?: string; account?: string; holder?: string };
 }

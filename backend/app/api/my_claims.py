@@ -4,6 +4,7 @@ A farmer can only see claims on their own policies. Responses are plain-language
 internal user ids or other farmers' data.
 """
 from typing import Literal
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -101,3 +102,84 @@ def challenge(claim_id: str, body: ChallengeIn, lang: str = "en", current_user=D
     claim = {**claim, **fs.update_claim(claim_id, update)}
     claim["id"] = claim_id
     return _detail(claim, policies, lang)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# NOTIFICATIONS
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Status transitions the farmer cares about
+_NOTABLE: dict[str, tuple[str, str]] = {
+    "AWAITING_APPROVAL": ("📋", "Your claim is under review"),
+    "APPROVED":          ("✅", "Your claim has been approved"),
+    "PAID":              ("💰", "Payment has been sent to your account"),
+    "REJECTED":          ("❌", "Your claim was not approved"),
+    "ON_HOLD":           ("⏸️",  "Your claim has been placed on hold"),
+    "UNDER_INVESTIGATION": ("🔍", "Your claim is under investigation"),
+    "DISPUTED":          ("⚖️",  "Your dispute has been received"),
+}
+
+# Statuses treated as "done" — notifications for these are shown but not counted as urgent
+_TERMINAL = {"PAID", "REJECTED"}
+
+
+@router.get("/notifications")
+def notifications(current_user=Depends(require_role(UserRole.farmer))):
+    """
+    Derives in-app notifications from the farmer's own claim history.
+    No external service needed — reads from Firestore claim documents.
+
+    Returns a list of notifications newest-first, and an `unread_count`
+    (transitions into non-terminal statuses that happened in the last 7 days).
+    """
+    from datetime import timedelta
+    profile = _profile(current_user)
+    claims, policies = _my_claims(profile)
+
+    cutoff = datetime.now(timezone.utc) - timedelta(days=7)
+    items: list[dict] = []
+
+    for c in claims:
+        farm_id = c.get("farm_id", "")
+        claim_id = c["id"]
+        policy_number = (policies.get(c.get("policy_id")) or {}).get("policy_number", "")
+
+        for h in c.get("history", []):
+            to_status = h.get("to", "")
+            if to_status not in _NOTABLE:
+                continue
+
+            icon, title = _NOTABLE[to_status]
+            at_str = h.get("at", "")
+
+            # Parse timestamp for recency check
+            try:
+                at_dt = datetime.fromisoformat(at_str.replace("Z", "+00:00"))
+            except (ValueError, AttributeError):
+                at_dt = datetime.min.replace(tzinfo=timezone.utc)
+
+            is_recent = at_dt >= cutoff
+            is_terminal = to_status in _TERMINAL
+
+            items.append({
+                "id": f"{claim_id}:{to_status}:{at_str}",
+                "claim_id": claim_id,
+                "farm_id": farm_id,
+                "policy_number": policy_number,
+                "status": to_status,
+                "icon": icon,
+                "title": title,
+                "detail": h.get("reason") or "",
+                "at": at_str,
+                "is_recent": is_recent,
+                "is_terminal": is_terminal,
+            })
+
+    # Newest first
+    items.sort(key=lambda n: n["at"], reverse=True)
+
+    # Unread = recent + non-terminal
+    unread_count = sum(1 for n in items if n["is_recent"] and not n["is_terminal"])
+
+    return {"notifications": items, "unread_count": unread_count}
+

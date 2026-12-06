@@ -44,3 +44,26 @@ export const getMyClaim = (id: string, lang = "en") =>
   apiFetch<FarmerClaimDetail>(`/my/claims/${encodeURIComponent(id)}?lang=${lang}`);
 export const challengeClaim = (id: string, category: string, reason: string, lang = "en") =>
   apiFetch<FarmerClaimDetail>(`/my/claims/${encodeURIComponent(id)}/challenge?lang=${lang}`, { method: "POST", body: { category, reason } });
+
+// ── Notifications ────────────────────────────────────────────────────────────
+
+export interface FarmerNotification {
+  id: string;
+  claim_id: string;
+  farm_id: string;
+  policy_number: string;
+  status: string;
+  icon: string;
+  title: string;
+  detail: string;
+  at: string;
+  is_recent: boolean;
+  is_terminal: boolean;
+}
+
+export interface NotificationsResponse {
+  notifications: FarmerNotification[];
+  unread_count: number;
+}
+
+export const getMyNotifications = () => apiFetch<NotificationsResponse>("/my/notifications");

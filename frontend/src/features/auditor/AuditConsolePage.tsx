@@ -7,6 +7,7 @@ import { Link } from "react-router-dom";
 import {
   AuditDecision, AuditSummary, AuditPayments,
   getAuditDecisions, getAuditSummary, getAuditPayments, getAuditAgentRuns,
+  exportDecisionsCsv, exportPaymentsCsv,
 } from "../../api/audit";
 import type { AgentRun } from "../../api/agents";
 
@@ -128,15 +129,21 @@ export default function AuditConsolePage() {
       {/* Decisions tab */}
       {tab === "decisions" && (
         <div className="space-y-3">
-          <div className="flex flex-wrap gap-2">
-            <input
-              value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search claim ID, farm, event, actor, reason…"
-              className="flex-1 min-w-[200px] bg-paper border border-line rounded-lg px-3 py-1.5 text-sm text-ink placeholder-gray-400"
-            />
-            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}
-              className="bg-paper border border-line rounded-lg px-3 py-1.5 text-sm text-ink">
-              {statuses.map((s) => <option key={s} value={s}>{s === "ALL" ? "All transitions" : s.replace(/_/g, " ")}</option>)}
-            </select>
+          <div className="flex flex-wrap gap-2 items-center justify-between">
+            <div className="flex flex-wrap gap-2 flex-1">
+              <input
+                value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search claim ID, farm, event, actor, reason…"
+                className="flex-1 min-w-[200px] bg-paper border border-line rounded-lg px-3 py-1.5 text-sm text-ink placeholder-gray-400"
+              />
+              <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}
+                className="bg-paper border border-line rounded-lg px-3 py-1.5 text-sm text-ink">
+                {statuses.map((s) => <option key={s} value={s}>{s === "ALL" ? "All transitions" : s.replace(/_/g, " ")}</option>)}
+              </select>
+            </div>
+            <button onClick={exportDecisionsCsv}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line bg-surface text-sm font-medium text-ink-soft hover:text-ink hover:border-accent transition shrink-0">
+              ⬇ Export CSV
+            </button>
           </div>
 
           {!decisions && <p className="text-ink-muted text-sm">Loading…</p>}
@@ -158,12 +165,18 @@ export default function AuditConsolePage() {
           {!payments && <p className="text-ink-muted text-sm">Loading…</p>}
           {payments && (
             <>
-              <div className={`flex items-center gap-2 text-sm px-4 py-2 rounded-lg border ${payments.reconciliation.balanced
-                ? "bg-green-50 text-green-700 border-green-200" : "bg-red-50 text-red-700 border-red-200"}`}>
-                <span>{payments.reconciliation.balanced ? "✓ Payments reconcile" : `⚠ ${payments.reconciliation.issues.length} issue(s)`}</span>
-                <span className="text-xs opacity-70">
-                  {payments.reconciliation.paid_claims} paid claims · {payments.reconciliation.payments} payment records · {inr(payments.reconciliation.total_paid)} total
-                </span>
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div className={`flex items-center gap-2 text-sm px-4 py-2 rounded-lg border flex-1 ${payments.reconciliation.balanced
+                  ? "bg-green-50 text-green-700 border-green-200" : "bg-red-50 text-red-700 border-red-200"}`}>
+                  <span>{payments.reconciliation.balanced ? "✓ Payments reconcile" : `⚠ ${payments.reconciliation.issues.length} issue(s)`}</span>
+                  <span className="text-xs opacity-70">
+                    {payments.reconciliation.paid_claims} paid claims · {payments.reconciliation.payments} payment records · {inr(payments.reconciliation.total_paid)} total
+                  </span>
+                </div>
+                <button onClick={exportPaymentsCsv}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line bg-surface text-sm font-medium text-ink-soft hover:text-ink hover:border-accent transition shrink-0">
+                  ⬇ Export CSV
+                </button>
               </div>
               {payments.reconciliation.issues.map((issue, i) => (
                 <p key={i} className="text-xs text-red-700">• {issue}</p>
